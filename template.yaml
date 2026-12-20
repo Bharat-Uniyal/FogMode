@@ -1,0 +1,80 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Fog Mode - warns you when a train connection is at risk.
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Description: Email address that receives alerts (you must confirm the SNS subscription email).
+  DataSource:
+    Type: String
+    Default: simulator
+    AllowedValues: [simulator, live]
+  ScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [ENABLED, DISABLED]
+    Description: >-
+      DISABLED for the replay demo, so real-time runs do not touch the demo trips.
+      Set to ENABLED for real use (checks every 2 minutes).
+  AllowClockOverride:
+    Type: String
+    Default: "1"
+    AllowedValues: ["0", "1"]
+    Description: Demo only. Lets demo_aws.py pass a simulated "now". Set to 0 for real use.
+
+Resources:
+  TripsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: trip_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: trip_id
+          KeyType: HASH
+
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+
+  AlertsEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  FogFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handler.lambda_handler
+      Runtime: python3.12
+      CodeUri: .
+      Timeout: 30
+      MemorySize: 256
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref TripsTable
+          TOPIC_ARN: !Ref AlertsTopic
+          DATA_SOURCE: !Ref DataSource
+          ALLOW_CLOCK_OVERRIDE: !Ref AllowClockOverride
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TripsTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt AlertsTopic.TopicName
+      Events:
+        EveryTwoMinutes:
+          Type: Schedule
+          Properties:
+            Schedule: rate(2 minutes)
+            State: !Ref ScheduleState
+
+Outputs:
+  TripsTableName:
+    Value: !Ref TripsTable
+  FunctionName:
+    Value: !Ref FogFunction
+  TopicArn:
+    Value: !Ref AlertsTopic
